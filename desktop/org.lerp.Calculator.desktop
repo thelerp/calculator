@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Calculator
+GenericName=Calculator
+Comment=Fast standard, scientific, and programmer calculator
+Exec=lerp-calc
+TryExec=lerp-calc
+Icon=accessories-calculator
+Terminal=false
+Categories=Utility;Calculator;
+Keywords=math;arithmetic;scientific;programmer;numbers;calc;lerp;
+StartupNotify=true
+StartupWMClass=org.lerp.Calculator
