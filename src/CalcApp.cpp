@@ -943,16 +943,19 @@ private:
     basicPad->setSpacing(Tokens::Space::Sm);
     m_padsRow->addChild(basicPad, 1.0);
 
+    constexpr int kKeyDigitType = (Tokens::Type::Headline + Tokens::Type::Display) / 2;
+    constexpr int kKeyOpType    = (Tokens::Type::Display + Tokens::Type::DisplayLg) / 2;
+
     // Row 1: [⌫] [AC] [%] [÷]
     auto* br1 = makePadRow(basicPad);
-    br1->addChild(makeCalcKey({}, IconId::Delete, Tokens::Type::Headline, QFont::Normal, KeyTone::Utility, [this]() {
+    br1->addChild(makeCalcKey({}, IconId::Delete, kKeyDigitType, QFont::Normal, KeyTone::Utility, [this]() {
       if (!m_engine.expression().empty() && m_engine.expression().back() == '(' && m_yrootOpenCount > 0) {
         --m_yrootOpenCount;
       }
       m_engine.backspace();
       syncStdDisplay();
     }), 1.0);
-    m_acBtn = makeCalcKey(QStringLiteral("AC"), IconId::None, Tokens::Type::Metric, QFont::Medium, KeyTone::Utility, [this]() {
+    m_acBtn = makeCalcKey(QStringLiteral("AC"), IconId::None, Tokens::Type::Headline, QFont::Medium, KeyTone::Utility, [this]() {
       if (m_yxPending) {
         clearPendingYx();
       }
@@ -962,11 +965,11 @@ private:
       syncStdDisplay();
     });
     br1->addChild(m_acBtn, 1.0);
-    br1->addChild(makeCalcKey(QStringLiteral("%"), IconId::None, Tokens::Type::Headline, QFont::Normal, KeyTone::Utility, [this]() {
+    br1->addChild(makeCalcKey(QStringLiteral("%"), IconId::None, kKeyDigitType, QFont::Normal, KeyTone::Utility, [this]() {
       m_engine.inputOperator("%");
       syncStdDisplay();
     }), 1.0);
-    br1->addChild(makeCalcKey(QStringLiteral("÷"), IconId::None, Tokens::Type::Display, QFont::Normal, KeyTone::Accent, [this]() {
+    br1->addChild(makeCalcKey(QStringLiteral("÷"), IconId::None, kKeyOpType, QFont::Normal, KeyTone::Accent, [this]() {
       if (m_yxPending) commitPendingYx(false);
       closePendingYrootIfNeeded();
       m_engine.inputOperator("/");
@@ -976,12 +979,12 @@ private:
     auto addDigitRow = [&](char a, char b, char c, const QString& opLbl, const char* op) {
       auto* r = makePadRow(basicPad);
       for (char d : {a, b, c}) {
-        r->addChild(makeCalcKey(QString(QChar(d)), IconId::None, Tokens::Type::Headline, QFont::Normal, KeyTone::Digit, [this, d]() {
+        r->addChild(makeCalcKey(QString(QChar(d)), IconId::None, kKeyDigitType, QFont::Normal, KeyTone::Digit, [this, d]() {
           m_engine.inputDigit(d);
           syncStdDisplay();
         }), 1.0);
       }
-      r->addChild(makeCalcKey(opLbl, IconId::None, Tokens::Type::Display, QFont::Normal, KeyTone::Accent, [this, op]() {
+      r->addChild(makeCalcKey(opLbl, IconId::None, kKeyOpType, QFont::Normal, KeyTone::Accent, [this, op]() {
         if (m_yxPending) commitPendingYx(false);
         closePendingYrootIfNeeded();
         m_engine.inputOperator(op);
@@ -994,19 +997,19 @@ private:
 
     // Row 5: [⁺/₋] [0] [.] [=]
     auto* br5 = makePadRow(basicPad);
-    br5->addChild(makeCalcKey(QStringLiteral("⁺/₋"), IconId::None, Tokens::Type::Metric, QFont::Normal, KeyTone::Digit, [this]() {
+    br5->addChild(makeCalcKey(QStringLiteral("⁺/₋"), IconId::None, Tokens::Type::Headline, QFont::Normal, KeyTone::Digit, [this]() {
       m_engine.toggleSign();
       syncStdDisplay();
     }), 1.0);
-    br5->addChild(makeCalcKey(QStringLiteral("0"), IconId::None, Tokens::Type::Headline, QFont::Normal, KeyTone::Digit, [this]() {
+    br5->addChild(makeCalcKey(QStringLiteral("0"), IconId::None, kKeyDigitType, QFont::Normal, KeyTone::Digit, [this]() {
       m_engine.inputDigit('0');
       syncStdDisplay();
     }), 1.0);
-    br5->addChild(makeCalcKey(QStringLiteral("."), IconId::None, Tokens::Type::Display, QFont::Normal, KeyTone::Digit, [this]() {
+    br5->addChild(makeCalcKey(QStringLiteral("."), IconId::None, kKeyOpType, QFont::Normal, KeyTone::Digit, [this]() {
       m_engine.inputDecimal();
       syncStdDisplay();
     }), 1.0);
-    br5->addChild(makeCalcKey(QStringLiteral("="), IconId::None, Tokens::Type::Display, QFont::Normal, KeyTone::Accent, [this]() {
+    br5->addChild(makeCalcKey(QStringLiteral("="), IconId::None, kKeyOpType, QFont::Normal, KeyTone::Accent, [this]() {
       if (m_yxPending) {
         commitPendingYx(true);
       } else {
