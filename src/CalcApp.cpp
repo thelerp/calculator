@@ -3,22 +3,18 @@
 // with live Lerp Accent, strict Design Token compliance, Liquid Glass optics, and Widgets.hpp components.
 #include "CalcBackend.hpp"
 #include "lerp/kit/AppEntry.hpp"
+#include "lerp/kit/AppSettings.hpp"
 #include "lerp/kit/LerpKit.hpp"
 
 #include <QClipboard>
-#include <QDir>
-#include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
-#include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeySequence>
 #include <QObject>
 #include <QPointer>
 #include <QRandomGenerator>
 #include <QRegularExpression>
-#include <QSaveFile>
-#include <QStandardPaths>
 #include <QString>
 #include <QTimer>
 
@@ -77,15 +73,6 @@ void setItemVisibleInLayout(QQuickItem* item, bool visible) {
 
 bool isTrailingExprOp(char c) noexcept {
   return c == '+' || c == '-' || c == '*' || c == '/' || c == '^' || c == '%' || c == '(';
-}
-
-QString historyFilePath() {
-  QString base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
-  if (base.isEmpty()) {
-    base = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-  }
-  if (base.isEmpty()) return {};
-  return base + QStringLiteral("/lerp/calculator/history.json");
 }
 
 class CalcApp final : public QObject {
@@ -287,13 +274,8 @@ private:
   };
 
   void loadHistoryFromDisk() {
-    const QString path = historyFilePath();
-    if (path.isEmpty()) return;
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) return;
-    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
-    if (!doc.isObject()) return;
-    const QJsonArray arr = doc.object().value(QStringLiteral("entries")).toArray();
+    lerp::kit::AppSettings prefs(QStringLiteral("calc"));
+    const QJsonArray arr = prefs.getArray(QStringLiteral("entries"));
     std::vector<lerpos::calc::HistoryEntry> entries;
     entries.reserve(static_cast<std::size_t>(arr.size()));
     for (const QJsonValue& v : arr) {
@@ -318,12 +300,6 @@ private:
   void saveHistoryToDisk() {
     const std::uint64_t rev = m_engine.historyRevision();
     if (rev == m_savedHistRev) return;
-    m_savedHistRev = rev;
-
-    const QString path = historyFilePath();
-    if (path.isEmpty()) return;
-    const QFileInfo fi(path);
-    QDir().mkpath(fi.absolutePath());
 
     QJsonArray arr;
     for (const auto& entry : m_engine.history()) {
@@ -333,14 +309,12 @@ private:
       obj.insert(QStringLiteral("exact"), QString::fromUtf8(entry.exactValue.data(), static_cast<qsizetype>(entry.exactValue.size())));
       arr.append(obj);
     }
-    QJsonObject root;
-    root.insert(QStringLiteral("version"), 1);
-    root.insert(QStringLiteral("entries"), arr);
 
-    QSaveFile sf(path);
-    if (!sf.open(QIODevice::WriteOnly)) return;
-    sf.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
-    sf.commit();
+    lerp::kit::AppSettings prefs(QStringLiteral("calc"));
+    prefs.set(QStringLiteral("entries"), arr);
+    if (prefs.flush()) {
+      m_savedHistRev = rev;
+    }
   }
 
   Button* makeToolbarOrb(IconId icon, std::function<void()> onClick) {
