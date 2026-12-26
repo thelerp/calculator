@@ -13,16 +13,16 @@
 #include <string>
 #include <vector>
 
-class CalcBackend final : public lerpos::calc::CalcEngine {
+class CalcBackend final : public lerp::calc::CalcEngine {
 public:
-  using WordWidth = lerpos::calc::WordWidth;
+  using WordWidth = lerp::calc::WordWidth;
 
   void setRadians(bool rad) {
-    setAngleUnit(rad ? lerpos::calc::AngleUnit::Radians : lerpos::calc::AngleUnit::Degrees);
+    setAngleUnit(rad ? lerp::calc::AngleUnit::Radians : lerp::calc::AngleUnit::Degrees);
   }
 
   [[nodiscard]] bool isRadians() const noexcept {
-    return angleUnit() == lerpos::calc::AngleUnit::Radians;
+    return angleUnit() == lerp::calc::AngleUnit::Radians;
   }
 
   static bool isPureDecimalNumber(const QString& s) {
@@ -489,7 +489,7 @@ public:
       }
     }
 
-    lerpos::calc::ProgEvalOptions opts;
+    lerp::calc::ProgEvalOptions opts;
     opts.inputBase = 16;
     opts.width = m_progWidth;
     opts.isSigned = m_progSigned;
