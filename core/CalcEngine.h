@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-namespace lerpos::calc {
+namespace lerp::calc {
 
   enum class AngleUnit { Degrees, Radians };
 
@@ -131,4 +131,4 @@ namespace lerpos::calc {
     std::uint64_t m_historyRevision = 0;
   };
 
-} // namespace lerpos::calc
+} // namespace lerp::calc

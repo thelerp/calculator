@@ -11,7 +11,9 @@ pkg_check_modules(QALCULATE REQUIRED IMPORTED_TARGET libqalculate)
 
 lerpkit_add_app(calc
   APP_SOURCE src/CalcApp.cpp
-  CORE_SOURCES core/CalcEngine.cpp
+  CORE_SOURCES
+    core/CalcEngine.cpp
+    core/QalculateBridge.cpp
   INCLUDES
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/core"

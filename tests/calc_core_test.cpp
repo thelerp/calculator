@@ -8,12 +8,12 @@
 #include <numbers>
 #include <string>
 
-using lerpos::calc::AngleUnit;
-using lerpos::calc::CalcEngine;
-using lerpos::calc::EvalResult;
-using lerpos::calc::ProgEvalOptions;
-using lerpos::calc::ProgEvalResult;
-using lerpos::calc::WordWidth;
+using lerp::calc::AngleUnit;
+using lerp::calc::CalcEngine;
+using lerp::calc::EvalResult;
+using lerp::calc::ProgEvalOptions;
+using lerp::calc::ProgEvalResult;
+using lerp::calc::WordWidth;
 
 namespace {
 
