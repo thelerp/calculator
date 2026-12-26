@@ -1,10 +1,8 @@
-// Pure C++23 Lerp Calculator on liblerpkit.
-// Native LerpKit Calculator (Basic / Scientific / Programmer + Full-Height OverlaySplitView History Sidebar)
-// with live Lerp Accent, strict Design Token compliance, Liquid Glass optics, and Widgets.hpp components.
+// Basic, scientific, and programmer calculator with history sidebar.
 #include "CalcBackend.hpp"
-#include "lerp/kit/AppEntry.hpp"
-#include "lerp/kit/AppSettings.hpp"
-#include "lerp/kit/LerpKit.hpp"
+#include <lerp/kit/AppEntry.hpp>
+#include <lerp/kit/AppSettings.hpp>
+#include <lerp/kit/UI.hpp>
 
 #include <QClipboard>
 #include <QGuiApplication>
@@ -30,6 +28,7 @@
 #include <vector>
 
 using namespace lerp::kit;
+namespace T = lerp::kit::Tokens;
 
 namespace {
 
@@ -276,7 +275,7 @@ private:
   void loadHistoryFromDisk() {
     lerp::kit::AppSettings prefs(QStringLiteral("calc"));
     const QJsonArray arr = prefs.getArray(QStringLiteral("entries"));
-    std::vector<lerpos::calc::HistoryEntry> entries;
+    std::vector<lerp::calc::HistoryEntry> entries;
     entries.reserve(static_cast<std::size_t>(arr.size()));
     for (const QJsonValue& v : arr) {
       if (!v.isObject()) continue;
@@ -285,7 +284,7 @@ private:
       const QString res = obj.value(QStringLiteral("result")).toString();
       const QString exact = obj.value(QStringLiteral("exact")).toString();
       if (expr.isEmpty() || res.isEmpty()) continue;
-      entries.push_back(lerpos::calc::HistoryEntry{
+      entries.push_back(lerp::calc::HistoryEntry{
           expr.toUtf8().toStdString(),
           res.toUtf8().toStdString(),
           (exact.isEmpty() ? res : exact).toUtf8().toStdString(),
@@ -317,43 +316,47 @@ private:
     }
   }
 
-  Button* makeToolbarOrb(IconId icon, std::function<void()> onClick) {
-    auto* b = makeIconButton(icon, std::move(onClick),
-                             Tokens::ControlSize::ToolbarBtn, Tokens::ControlSize::ToolbarIcon,
-                             ButtonVariant::Ghost, true);
-    b->setGlass(GlassStyle::Subtle);
-    return b;
+  ui::Btn makeToolbarOrb(IconId icon, std::function<void()> onClick) {
+    return ui::Btn(icon)
+        .iconSize(T::ControlSize::ToolbarIcon)
+        .variant(ButtonVariant::Ghost)
+        .circular(true)
+        .controlHeight(T::ControlSize::ToolbarBtn)
+        .fixedWidth(T::ControlSize::ToolbarBtn)
+        .onClick(std::move(onClick))
+        .also([](Button* b) { b->setGlass(GlassStyle::Subtle); });
   }
 
-  static FlexItem* makePadRow(FlexItem* pad) {
-    auto* r = new FlexItem(FlexDirection::Row);
-    r->setSpacing(Tokens::Space::Sm);
-    pad->addChild(r, 1.0);
-    return r;
+  static Segmented* makeSegmented(const std::vector<QString>& options, qreal controlHeight,
+                                  std::function<void(int)> onChanged) {
+    auto* seg = new Segmented();
+    seg->setOptions(options);
+    seg->setControlHeight(controlHeight);
+    seg->setOnChanged(std::move(onChanged));
+    return seg;
   }
 
-  Button* makeCalcKey(const QString& label, IconId icon, int fontSize, QFont::Weight weight, KeyTone tone,
+  ui::Btn makeCalcKey(const QString& label, IconId icon, int fontSize, QFont::Weight weight, KeyTone tone,
                       std::function<void()> onClick) {
-    auto* b = new Button();
-    if (icon != IconId::None) {
-      b->setIcon(icon);
-      b->setIconSize(fontSize);
-    } else {
-      b->setText(label);
-      b->setFontSize(fontSize);
-      b->setFontWeight(weight);
-    }
-    b->setCircular(true);
+    ButtonVariant variant = ButtonVariant::Digit;
     switch (tone) {
-      case KeyTone::Accent:  b->setVariant(ButtonVariant::Primary); break;
-      case KeyTone::Utility: b->setVariant(ButtonVariant::Operator); break;
-      case KeyTone::Fn:      b->setVariant(ButtonVariant::Subtle); break;
-      case KeyTone::Digit:   b->setVariant(ButtonVariant::Digit); break;
+      case KeyTone::Accent:  variant = ButtonVariant::Primary; break;
+      case KeyTone::Utility: variant = ButtonVariant::Operator; break;
+      case KeyTone::Fn:      variant = ButtonVariant::Subtle; break;
+      case KeyTone::Digit:   variant = ButtonVariant::Digit; break;
     }
-    b->setGlass(GlassStyle::Tinted);
-    b->setOnClick(std::move(onClick));
-    m_styledKeys.push_back(StyledKey{b, fontSize, icon != IconId::None});
-    return b;
+    auto btn = ui::Btn()
+        .circular(true)
+        .variant(variant)
+        .onClick(std::move(onClick))
+        .also([](Button* b) { b->setGlass(GlassStyle::Tinted); });
+    if (icon != IconId::None) {
+      btn.icon(icon).iconSize(fontSize);
+    } else {
+      btn.text(label).font(fontSize, weight);
+    }
+    m_styledKeys.push_back(StyledKey{btn.get(), fontSize, icon != IconId::None});
+    return btn;
   }
 
   void scheduleResponsiveSync() {
@@ -361,9 +364,10 @@ private:
     m_responsivePending = true;
     QPointer<CalcApp> self(this);
     QTimer::singleShot(0, this, [self]() {
-      if (!self) return;
-      self->m_responsivePending = false;
-      self->syncResponsiveFonts();
+      auto* raw = self.data();
+      if (!raw) return;
+      raw->m_responsivePending = false;
+      raw->syncResponsiveFonts();
     });
   }
 
@@ -661,614 +665,570 @@ private:
   }
 
   void buildUi() {
-    // Root Full-Height OverlaySplitView: [History Sidebar] | [HeaderBar + Calculator]
-    m_split = new OverlaySplitView();
-    m_split->setCollapseBreakpoint(320.0);
-    m_split->setFrostedSidebar(true);
-    m_split->setOnCollapsedChanged([this](bool) {
-      const bool want = (m_historyOpen && m_mode != CalcMode::Programmer);
-      if (m_split && m_split->isSidebarShown() != want) {
-        m_split->setShowSidebar(want);
-      }
-      scheduleResponsiveSync();
-    });
-    m_win->contentRoot()->addChild(m_split, 1.0);
+    // Mode & programmer Segmented controls (no declarative builder yet; embedded via ui::Child).
+    m_modeSeg = makeSegmented(
+        {QStringLiteral("Basic"), QStringLiteral("Scientific"), QStringLiteral("Programmer")},
+        T::ControlSize::Sm,
+        [this](int idx) {
+          if (idx == 0) setMode(CalcMode::Basic);
+          else if (idx == 1) setMode(CalcMode::Scientific);
+          else if (idx == 2) setMode(CalcMode::Programmer);
+        });
+    m_encSeg = makeSegmented(
+        {QStringLiteral("ASCII"), QStringLiteral("Unicode")},
+        T::ControlSize::Sm,
+        [this](int idx) {
+          m_engine.setProgUnicode(idx == 1);
+          syncProgDisplay();
+        });
+    m_baseSeg = makeSegmented(
+        {QStringLiteral("2"), QStringLiteral("8"), QStringLiteral("10"), QStringLiteral("16")},
+        T::ControlSize::Sm,
+        [this](int idx) {
+          static constexpr std::array<int, 4> kBases = {2, 8, 10, 16};
+          if (idx >= 0 && idx < 4) {
+            m_engine.setProgBase(kBases[static_cast<std::size_t>(idx)]);
+            syncProgDisplay();
+          }
+        });
+    m_widthSeg = makeSegmented(
+        {QStringLiteral("64-bit"), QStringLiteral("32-bit"),
+         QStringLiteral("16-bit"), QStringLiteral("8-bit")},
+        T::ControlSize::Sm,
+        [this](int idx) {
+          static constexpr std::array<lerp::calc::WordWidth, 4> kWidths = {
+              lerp::calc::WordWidth::Bits64,
+              lerp::calc::WordWidth::Bits32,
+              lerp::calc::WordWidth::Bits16,
+              lerp::calc::WordWidth::Bits8,
+          };
+          if (idx >= 0 && idx < 4) {
+            m_engine.setProgWordWidth(kWidths[static_cast<std::size_t>(idx)]);
+            syncProgDisplay();
+          }
+        });
+    m_signSeg = makeSegmented(
+        {QStringLiteral("Unsigned"), QStringLiteral("Signed")},
+        T::ControlSize::Sm,
+        [this](int idx) {
+          m_engine.setProgSigned(idx == 1);
+          syncProgDisplay();
+        });
+
+    auto sciKey = [this](const QString& lbl, int fs, std::function<void()> fn) {
+      return makeCalcKey(lbl, IconId::None, fs, QFont::Normal, KeyTone::Fn,
+                         [this, f = std::move(fn)]() {
+                           f();
+                           syncStdDisplay();
+                         }).grow(1.0);
+    };
+
+    constexpr int kKeyDigitType = (T::Type::Headline + T::Type::Display) / 2;
+    constexpr int kKeyOpType    = (T::Type::Display + T::Type::DisplayLg) / 2;
+
+    auto digitRow = [this](char a, char b, char c, const QString& opLbl, const char* op) {
+      auto digitKey = [this](char d) {
+        return makeCalcKey(QString(QChar(d)), IconId::None, kKeyDigitType, QFont::Normal, KeyTone::Digit,
+                           [this, d]() {
+                             m_engine.inputDigit(d);
+                             syncStdDisplay();
+                           }).grow(1.0);
+      };
+      return ui::HStack()
+          .spacing(T::Space::Sm)
+          .grow(1.0)
+          .children(
+              digitKey(a),
+              digitKey(b),
+              digitKey(c),
+              makeCalcKey(opLbl, IconId::None, kKeyOpType, QFont::Normal, KeyTone::Accent,
+                          [this, op]() {
+                            if (m_yxPending) commitPendingYx(false);
+                            closePendingYrootIfNeeded();
+                            m_engine.inputOperator(op);
+                            syncStdDisplay();
+                          }).grow(1.0));
+    };
+
+    auto progDigit = [this](const QString& tok, int minBase, int fs = T::Type::TitleLg) {
+      auto key = makeCalcKey(tok, IconId::None, fs, QFont::Normal, KeyTone::Digit,
+                             [this, tok]() {
+                               m_engine.progInputDigit(tok);
+                               syncProgDisplay();
+                             }).grow(1.0);
+      m_progDigitKeys.push_back({key.get(), minBase});
+      return key;
+    };
+
+    auto progOp = [this](const QString& lbl, const QString& op, KeyTone tone, int fs) {
+      auto key = makeCalcKey(lbl, IconId::None, fs, QFont::Normal, tone,
+                             [this, op]() {
+                               m_engine.progPushOp(op);
+                               syncProgDisplay();
+                             }).grow(1.0);
+      m_progOpKeys.push_back({key.get(), op});
+      return key;
+    };
+
+    auto progUnary = [this](const QString& lbl, const QString& op, int fs = T::Type::Label) {
+      return makeCalcKey(lbl, IconId::None, fs, QFont::Normal, KeyTone::Fn,
+                         [this, op]() {
+                           m_engine.progUnary(op);
+                           syncProgDisplay();
+                         }).grow(1.0);
+    };
+
+    auto padRow = []() {
+      return ui::HStack().spacing(T::Space::Sm).grow(1.0);
+    };
 
     // Full-Height Native LerpKit Sidebar for Calculation History
-    m_historySidebar = new Sidebar();
-    m_historySidebar->setSelectionStyle(SidebarSelectionStyle::Neutral);
+    auto histSidebar =
+        ui::Sidebar()
+            .ref(m_historySidebar)
+            .selectionStyle(SidebarSelectionStyle::Neutral)
+            .header(
+                ui::VStack()
+                    .padding(T::Space::None)
+                    .spacing(T::Space::None)
+                    .children(
+                        ui::HStack()
+                            .fixedHeight(T::ControlSize::HeaderTall)
+                            .align(FlexAlign::Center)
+                            .padding(T::Space::None, T::Space::Md)
+                            .spacing(T::Space::Xs)
+                            .also([this](FlexItem* h) {
+                              h->setGlassGroup(true);
+                              m_win->attachDragArea(h);
+                            })
+                            .children(
+                                makeToolbarOrb(IconId::PanelLeft, [this]() {
+                                  m_historyOpen = false;
+                                  syncModeLayout();
+                                }),
+                                ui::Text(QStringLiteral("History"))
+                                    .font(T::Type::BodySm, QFont::DemiBold)
+                                    .color(ColorRole::TextMuted)
+                                    .grow(1.0),
+                                makeToolbarOrb(IconId::Trash, [this]() {
+                                  m_engine.clearHistory();
+                                  m_histCursor = -1;
+                                  syncHistoryList(true);
+                                }).ref(m_histClearBtn)),
+                        ui::Divider(false),
+                        ui::StatusPage(QStringLiteral("No History"))
+                            .ref(m_histEmptyState)
+                            .compact(true)
+                            .icon(IconId::History, ColorRole::TextMuted)
+                            .also([](StatusPage* s) {
+                              s->setPadding(T::Space::Hero, T::Space::Sm);
+                            })));
 
-    auto* histHeaderWrap = new FlexItem(FlexDirection::Column);
-    histHeaderWrap->setPadding(Tokens::Space::None);
-    histHeaderWrap->setSpacing(Tokens::Space::None);
-
-    auto* histHeader = new FlexItem(FlexDirection::Row);
-    histHeader->setFixedHeight(Tokens::ControlSize::HeaderTall);
-    histHeader->setAlign(FlexAlign::Center);
-    histHeader->setPadding(Tokens::Space::None, Tokens::Space::Md);
-    histHeader->setSpacing(Tokens::Space::Xs);
-    histHeader->setGlassGroup(true);
-    m_win->attachDragArea(histHeader);
-
-    auto* histCloseBtn = makeToolbarOrb(IconId::PanelLeft, [this]() {
-      m_historyOpen = false;
-      syncModeLayout();
-    });
-    histHeader->addChild(histCloseBtn, 0.0);
-
-    auto* histTitle = new Label();
-    histTitle->setText(QStringLiteral("History"));
-    histTitle->setFontSize(Tokens::Type::BodySm);
-    histTitle->setFontWeight(QFont::DemiBold);
-    histTitle->setColorRole(ColorRole::TextMuted);
-    histHeader->addChild(histTitle, 1.0);
-
-    m_histClearBtn = makeToolbarOrb(IconId::Trash, [this]() {
-      m_engine.clearHistory();
-      m_histCursor = -1;
-      syncHistoryList(true);
-    });
-    histHeader->addChild(m_histClearBtn, 0.0);
-    histHeaderWrap->addChild(histHeader, 0.0);
-    histHeaderWrap->addChild(new Divider(false), 0.0);
-
-    m_histEmptyState = new StatusPage();
-    m_histEmptyState->setCompact(true);
-    m_histEmptyState->setIcon(IconId::History, ColorRole::TextMuted);
-    m_histEmptyState->setTitle(QStringLiteral("No History"));
-    m_histEmptyState->setPadding(Tokens::Space::Hero, Tokens::Space::Sm);
-    histHeaderWrap->addChild(m_histEmptyState, 0.0);
-
-    m_historySidebar->setHeader(histHeaderWrap);
-    m_split->setSidebar(m_historySidebar, static_cast<qreal>(kHistoryWidth));
-
-    // Right Pane: Native HeaderBar + Main Calculator Body
-    auto* mainPane = new FlexItem(FlexDirection::Column);
-    mainPane->setBackground(ColorRole::WindowBg, Tokens::Radius::None);
-    mainPane->setSpacing(Tokens::Space::None);
-    m_split->setContent(mainPane);
-
-    m_headerBar = new HeaderBar();
-    m_headerBar->setHeightPx(Tokens::ControlSize::HeaderTall);
-    m_headerBar->attachToWindow(m_win, /*showWindowControls=*/true);
-    m_headerBar->left()->setGlassGroup(true);
-    m_headerBar->right()->setGlassGroup(true);
-
-    m_histToggleBtn = makeToolbarOrb(IconId::PanelLeft, [this]() {
-      m_historyOpen = !m_historyOpen;
-      syncModeLayout();
-    });
-    m_headerBar->left()->addChild(m_histToggleBtn, 0.0);
-
-    m_modeBtn = makeToolbarOrb(IconId::Calculator, [this]() {
-      openModeMenu(m_modeBtn);
-    });
-    m_headerBar->left()->addChild(m_modeBtn, 0.0);
-
-    m_modeSeg = new Segmented();
-    m_modeSeg->setOptions({QStringLiteral("Basic"), QStringLiteral("Scientific"), QStringLiteral("Programmer")});
-    m_modeSeg->setControlHeight(Tokens::ControlSize::Sm);
-    m_modeSeg->setOnChanged([this](int idx) {
-      if (idx == 0) setMode(CalcMode::Basic);
-      else if (idx == 1) setMode(CalcMode::Scientific);
-      else if (idx == 2) setMode(CalcMode::Programmer);
-    });
-    m_headerBar->center()->addChild(m_modeSeg, 0.0);
-
-    m_moreBtn = makeToolbarOrb(IconId::MoreHorizontal, [this]() {
-      openModeMenu(m_moreBtn);
-    });
-    m_headerBar->right()->addChild(m_moreBtn, 0.0);
-
-    mainPane->addChild(m_headerBar, 0.0);
-
-    // Main Calculator Column
-    auto* mainCol = new FlexItem(FlexDirection::Column);
-    mainCol->setPadding(Tokens::Space::Sm, Tokens::Space::Md);
-    mainCol->setSpacing(Tokens::Space::Sm);
-    mainPane->addChild(mainCol, 1.0);
-
-    // VIEW A: BASIC + SCIENTIFIC
-    m_stdView = new FlexItem(FlexDirection::Column);
-    m_stdView->setPadding(Tokens::Space::None);
-    m_stdView->setSpacing(Tokens::Space::Sm);
-    mainCol->addChild(m_stdView, 1.0);
-
-    m_dispCol = new FlexItem(FlexDirection::Column);
-    m_dispCol->setPadding(Tokens::Space::Xxs, Tokens::Space::Xs);
-    m_dispCol->setSpacing(Tokens::Space::Xxs);
-    m_dispCol->setMinHeight(kStdDisplayMinHeight);
-    m_dispCol->setJustify(FlexJustify::End);
-
-    auto* exprRow = new FlexItem(FlexDirection::Row);
-    exprRow->setAlign(FlexAlign::End);
-    exprRow->setSpacing(Tokens::Space::Xs);
-
-    m_angleLbl = new Label();
-    m_angleLbl->setText(QStringLiteral("Deg"));
-    m_angleLbl->setFontSize(Tokens::Type::Label);
-    m_angleLbl->setFontWeight(QFont::Medium);
-    m_angleLbl->setColorRole(ColorRole::TextMuted);
-    exprRow->addChild(m_angleLbl, 0.0);
-
-    m_exprLbl = new Label();
-    m_exprLbl->setFontSize(Tokens::Type::TitleLg);
-    m_exprLbl->setColorRole(ColorRole::TextMuted);
-    m_exprLbl->setTextAlign(TextAlign::End);
-    m_exprLbl->setWrap(true);
-    m_exprLbl->setMaxLines(6);
-    m_exprLbl->setElide(TextElide::None);
-    exprRow->addChild(m_exprLbl, 1.0);
-    m_dispCol->addChild(exprRow, 0.0);
-
-    m_resultLbl = new Label();
-    m_resultLbl->setText(QStringLiteral("0"));
-    m_resultLbl->setFontSize(Tokens::Type::DisplayLg);
-    m_resultLbl->setFontWeight(QFont::Normal);
-    m_resultLbl->setColorRole(ColorRole::Text);
-    m_resultLbl->setTextAlign(TextAlign::End);
-    m_resultLbl->setElide(TextElide::Left);
-    m_dispCol->addChild(m_resultLbl, 0.0);
-    m_stdView->addChild(m_dispCol, 1.0);
-
-    // Keypad Area: [Scientific 6×5] + [Basic 4×5]
-    m_padsRow = new FlexItem(FlexDirection::Row);
-    m_padsRow->setSpacing(Tokens::Space::Sm);
-    m_padsRow->setPadding(Tokens::Space::None);
-    m_padsRow->setFixedHeight(kStdPadMaxHeight);
-    m_padsRow->setGlassGroup(true);
-    m_stdView->addChild(m_padsRow, 0.0);
+    // Native HeaderBar on the right pane
+    auto headerBar =
+        ui::HeaderBar()
+            .ref(m_headerBar)
+            .heightPx(T::ControlSize::HeaderTall)
+            .attachTo(m_win, /*showControls=*/true)
+            .also([](HeaderBar* hb) {
+              hb->left()->setGlassGroup(true);
+              hb->right()->setGlassGroup(true);
+            })
+            .left(
+                makeToolbarOrb(IconId::PanelLeft, [this]() {
+                  m_historyOpen = !m_historyOpen;
+                  syncModeLayout();
+                }).ref(m_histToggleBtn),
+                makeToolbarOrb(IconId::Calculator, [this]() {
+                  openModeMenu(m_modeBtn);
+                }).ref(m_modeBtn))
+            .center(ui::Child(m_modeSeg))
+            .right(
+                makeToolbarOrb(IconId::MoreHorizontal, [this]() {
+                  openModeMenu(m_moreBtn);
+                }).ref(m_moreBtn));
 
     // Scientific 6×5 Left Pad
-    m_sciPad = new FlexItem(FlexDirection::Column);
-    m_sciPad->setSpacing(Tokens::Space::Sm);
-    m_padsRow->addChild(m_sciPad, 0.0);
-
-    auto addSciKey = [this](FlexItem* row, const QString& lbl, int fs, std::function<void()> fn) {
-      auto* b = makeCalcKey(lbl, IconId::None, fs, QFont::Normal, KeyTone::Fn, [this, f = std::move(fn)]() {
-        f();
-        syncStdDisplay();
-      });
-      row->addChild(b, 1.0);
-      return b;
-    };
-
-    // Sci Row 1
-    auto* sr1 = makePadRow(m_sciPad);
-    addSciKey(sr1, QStringLiteral("("), Tokens::Type::Body, [this]() { m_engine.inputParen('('); });
-    addSciKey(sr1, QStringLiteral(")"), Tokens::Type::Body, [this]() {
-      if (m_yrootOpenCount > 0) --m_yrootOpenCount;
-      m_engine.inputParen(')');
-    });
-    addSciKey(sr1, QStringLiteral("mc"), Tokens::Type::BodySm, [this]() { m_memory = "0"; m_hasMemory = false; syncSciLabels(); });
-    addSciKey(sr1, QStringLiteral("m+"), Tokens::Type::BodySm, [this]() { adjustMemory(true); });
-    addSciKey(sr1, QStringLiteral("m−"), Tokens::Type::BodySm, [this]() { adjustMemory(false); });
-    m_mrBtn = addSciKey(sr1, QStringLiteral("mr"), Tokens::Type::BodySm, [this]() {
-      if (m_hasMemory) m_engine.inputConstant(m_memory);
-    });
-
-    // Sci Row 2
-    auto* sr2 = makePadRow(m_sciPad);
-    m_2ndBtn = addSciKey(sr2, QStringLiteral("2ⁿᵈ"), Tokens::Type::BodySm, [this]() { m_second = !m_second; syncSciLabels(); });
-    addSciKey(sr2, QStringLiteral("x²"), Tokens::Type::Body, [this]() { applyImmediateUnary([](const auto& v) { return "(" + v + ")^2"; }); });
-    addSciKey(sr2, QStringLiteral("x³"), Tokens::Type::Body, [this]() { applyImmediateUnary([](const auto& v) { return "(" + v + ")^3"; }); });
-    addSciKey(sr2, QStringLiteral("xʸ"), Tokens::Type::Body, [this]() {
-      if (m_yxPending) commitPendingYx(false);
-      closePendingYrootIfNeeded();
-      m_engine.inputOperator("^");
-    });
-    m_expBtn = addSciKey(sr2, QStringLiteral("eˣ"), Tokens::Type::Body, [this]() {
-      if (m_second) beginPendingYx();
-      else m_engine.inputFunction("exp");
-    });
-    m_10xBtn = addSciKey(sr2, QStringLiteral("10ˣ"), Tokens::Type::BodySm, [this]() {
-      applyImmediateUnary([this](const auto& v) { return (m_second ? "2^(" : "10^(") + v + ")"; });
-    });
-
-    // Sci Row 3
-    auto* sr3 = makePadRow(m_sciPad);
-    addSciKey(sr3, QStringLiteral("¹/ₓ"), Tokens::Type::Body, [this]() { applyImmediateUnary([](const auto& v) { return "1/(" + v + ")"; }); });
-    addSciKey(sr3, QStringLiteral("²√x"), Tokens::Type::BodySm, [this]() { m_engine.inputFunction("sqrt"); });
-    addSciKey(sr3, QStringLiteral("³√x"), Tokens::Type::BodySm, [this]() { m_engine.inputFunction("cbrt"); });
-    addSciKey(sr3, QStringLiteral("ʸ√x"), Tokens::Type::BodySm, [this]() {
-      if (m_yxPending) commitPendingYx(false);
-      if (m_engine.expression().empty() || m_engine.justEvaluated()) {
-        const std::string base = safeUnaryOperand();
-        m_engine.clearExpression();
-        m_engine.inputRaw("(" + base + ")^(1/");
-      } else {
-        m_engine.inputRaw("^(1/");
-      }
-      ++m_yrootOpenCount;
-    });
-    m_lnBtn = addSciKey(sr3, QStringLiteral("ln"), Tokens::Type::BodySm, [this]() { m_engine.inputFunction(m_second ? "log2" : "ln"); });
-    addSciKey(sr3, QStringLiteral("log₁₀"), Tokens::Type::Label, [this]() { m_engine.inputFunction("log10"); });
-
-    // Sci Row 4
-    auto* sr4 = makePadRow(m_sciPad);
-    addSciKey(sr4, QStringLiteral("x!"), Tokens::Type::Body, [this]() { m_engine.inputRaw("!"); });
-    m_sinBtn = addSciKey(sr4, QStringLiteral("sin"), Tokens::Type::Label, [this]() { m_engine.inputFunction(m_second ? "asin" : "sin"); });
-    m_cosBtn = addSciKey(sr4, QStringLiteral("cos"), Tokens::Type::Label, [this]() { m_engine.inputFunction(m_second ? "acos" : "cos"); });
-    m_tanBtn = addSciKey(sr4, QStringLiteral("tan"), Tokens::Type::Label, [this]() { m_engine.inputFunction(m_second ? "atan" : "tan"); });
-    addSciKey(sr4, QStringLiteral("e"), Tokens::Type::Body, [this]() { m_engine.inputConstant("e"); });
-    addSciKey(sr4, QStringLiteral("EE"), Tokens::Type::BodySm, [this]() { m_engine.inputExponent(); });
-
-    // Sci Row 5
-    auto* sr5 = makePadRow(m_sciPad);
-    addSciKey(sr5, QStringLiteral("Rand"), Tokens::Type::Label, [this]() {
-      clearPendingYx();
-      m_yrootOpenCount = 0;
-      const double rv = QRandomGenerator::global()->generateDouble();
-      m_engine.clearExpression(); // NEVER wipes history!
-      m_engine.inputRaw(QString::number(rv, 'f', 8).toStdString());
-      m_engine.commitEquals();
-    });
-    m_sinhBtn = addSciKey(sr5, QStringLiteral("sinh"), Tokens::Type::Caption, [this]() { m_engine.inputFunction(m_second ? "asinh" : "sinh"); });
-    m_coshBtn = addSciKey(sr5, QStringLiteral("cosh"), Tokens::Type::Caption, [this]() { m_engine.inputFunction(m_second ? "acosh" : "cosh"); });
-    m_tanhBtn = addSciKey(sr5, QStringLiteral("tanh"), Tokens::Type::Caption, [this]() { m_engine.inputFunction(m_second ? "atanh" : "tanh"); });
-    addSciKey(sr5, QStringLiteral("π"), Tokens::Type::TitleSm, [this]() { m_engine.inputConstant("pi"); });
-    m_radBtn = addSciKey(sr5, QStringLiteral("Rad"), Tokens::Type::Label, [this]() {
-      m_engine.setRadians(!m_engine.isRadians());
-      syncSciLabels();
-    });
+    auto sciPad =
+        ui::VStack()
+            .ref(m_sciPad)
+            .spacing(T::Space::Sm)
+            .children(
+                padRow().children(
+                    sciKey(QStringLiteral("("), T::Type::Body, [this]() { m_engine.inputParen('('); }),
+                    sciKey(QStringLiteral(")"), T::Type::Body, [this]() {
+                      if (m_yrootOpenCount > 0) --m_yrootOpenCount;
+                      m_engine.inputParen(')');
+                    }),
+                    sciKey(QStringLiteral("mc"), T::Type::BodySm, [this]() { m_memory = "0"; m_hasMemory = false; syncSciLabels(); }),
+                    sciKey(QStringLiteral("m+"), T::Type::BodySm, [this]() { adjustMemory(true); }),
+                    sciKey(QStringLiteral("m−"), T::Type::BodySm, [this]() { adjustMemory(false); }),
+                    sciKey(QStringLiteral("mr"), T::Type::BodySm, [this]() {
+                      if (m_hasMemory) m_engine.inputConstant(m_memory);
+                    }).ref(m_mrBtn)),
+                padRow().children(
+                    sciKey(QStringLiteral("2ⁿᵈ"), T::Type::BodySm, [this]() { m_second = !m_second; syncSciLabels(); }).ref(m_2ndBtn),
+                    sciKey(QStringLiteral("x²"), T::Type::Body, [this]() { applyImmediateUnary([](const auto& v) { return "(" + v + ")^2"; }); }),
+                    sciKey(QStringLiteral("x³"), T::Type::Body, [this]() { applyImmediateUnary([](const auto& v) { return "(" + v + ")^3"; }); }),
+                    sciKey(QStringLiteral("xʸ"), T::Type::Body, [this]() {
+                      if (m_yxPending) commitPendingYx(false);
+                      closePendingYrootIfNeeded();
+                      m_engine.inputOperator("^");
+                    }),
+                    sciKey(QStringLiteral("eˣ"), T::Type::Body, [this]() {
+                      if (m_second) beginPendingYx();
+                      else m_engine.inputFunction("exp");
+                    }).ref(m_expBtn),
+                    sciKey(QStringLiteral("10ˣ"), T::Type::BodySm, [this]() {
+                      applyImmediateUnary([this](const auto& v) { return (m_second ? "2^(" : "10^(") + v + ")"; });
+                    }).ref(m_10xBtn)),
+                padRow().children(
+                    sciKey(QStringLiteral("¹/ₓ"), T::Type::Body, [this]() { applyImmediateUnary([](const auto& v) { return "1/(" + v + ")"; }); }),
+                    sciKey(QStringLiteral("²√x"), T::Type::BodySm, [this]() { m_engine.inputFunction("sqrt"); }),
+                    sciKey(QStringLiteral("³√x"), T::Type::BodySm, [this]() { m_engine.inputFunction("cbrt"); }),
+                    sciKey(QStringLiteral("ʸ√x"), T::Type::BodySm, [this]() {
+                      if (m_yxPending) commitPendingYx(false);
+                      if (m_engine.expression().empty() || m_engine.justEvaluated()) {
+                        const std::string base = safeUnaryOperand();
+                        m_engine.clearExpression();
+                        m_engine.inputRaw("(" + base + ")^(1/");
+                      } else {
+                        m_engine.inputRaw("^(1/");
+                      }
+                      ++m_yrootOpenCount;
+                    }),
+                    sciKey(QStringLiteral("ln"), T::Type::BodySm, [this]() { m_engine.inputFunction(m_second ? "log2" : "ln"); }).ref(m_lnBtn),
+                    sciKey(QStringLiteral("log₁₀"), T::Type::Label, [this]() { m_engine.inputFunction("log10"); })),
+                padRow().children(
+                    sciKey(QStringLiteral("x!"), T::Type::Body, [this]() { m_engine.inputRaw("!"); }),
+                    sciKey(QStringLiteral("sin"), T::Type::Label, [this]() { m_engine.inputFunction(m_second ? "asin" : "sin"); }).ref(m_sinBtn),
+                    sciKey(QStringLiteral("cos"), T::Type::Label, [this]() { m_engine.inputFunction(m_second ? "acos" : "cos"); }).ref(m_cosBtn),
+                    sciKey(QStringLiteral("tan"), T::Type::Label, [this]() { m_engine.inputFunction(m_second ? "atan" : "tan"); }).ref(m_tanBtn),
+                    sciKey(QStringLiteral("e"), T::Type::Body, [this]() { m_engine.inputConstant("e"); }),
+                    sciKey(QStringLiteral("EE"), T::Type::BodySm, [this]() { m_engine.inputExponent(); })),
+                padRow().children(
+                    sciKey(QStringLiteral("Rand"), T::Type::Label, [this]() {
+                      clearPendingYx();
+                      m_yrootOpenCount = 0;
+                      const double rv = QRandomGenerator::global()->generateDouble();
+                      m_engine.clearExpression(); // NEVER wipes history!
+                      m_engine.inputRaw(QString::number(rv, 'f', 8).toStdString());
+                      m_engine.commitEquals();
+                    }),
+                    sciKey(QStringLiteral("sinh"), T::Type::Caption, [this]() { m_engine.inputFunction(m_second ? "asinh" : "sinh"); }).ref(m_sinhBtn),
+                    sciKey(QStringLiteral("cosh"), T::Type::Caption, [this]() { m_engine.inputFunction(m_second ? "acosh" : "cosh"); }).ref(m_coshBtn),
+                    sciKey(QStringLiteral("tanh"), T::Type::Caption, [this]() { m_engine.inputFunction(m_second ? "atanh" : "tanh"); }).ref(m_tanhBtn),
+                    sciKey(QStringLiteral("π"), T::Type::TitleSm, [this]() { m_engine.inputConstant("pi"); }),
+                    sciKey(QStringLiteral("Rad"), T::Type::Label, [this]() {
+                      m_engine.setRadians(!m_engine.isRadians());
+                      syncSciLabels();
+                    }).ref(m_radBtn)));
 
     // Basic 4×5 Circular Keypad
-    auto* basicPad = new FlexItem(FlexDirection::Column);
-    basicPad->setSpacing(Tokens::Space::Sm);
-    m_padsRow->addChild(basicPad, 1.0);
+    auto basicPad =
+        ui::VStack()
+            .spacing(T::Space::Sm)
+            .grow(1.0)
+            .children(
+                padRow().children(
+                    makeCalcKey({}, IconId::Delete, kKeyDigitType, QFont::Normal, KeyTone::Utility, [this]() {
+                      if (!m_engine.expression().empty() && m_engine.expression().back() == '(' && m_yrootOpenCount > 0) {
+                        --m_yrootOpenCount;
+                      }
+                      m_engine.backspace();
+                      syncStdDisplay();
+                    }).grow(1.0),
+                    makeCalcKey(QStringLiteral("AC"), IconId::None, T::Type::Headline, QFont::Medium, KeyTone::Utility, [this]() {
+                      if (m_yxPending) clearPendingYx();
+                      m_yrootOpenCount = 0;
+                      if (!m_engine.expression().empty() && !m_engine.justEvaluated()) m_engine.clearEntry();
+                      else m_engine.clearAll(); // NEVER wipes history!
+                      syncStdDisplay();
+                    }).ref(m_acBtn).grow(1.0),
+                    makeCalcKey(QStringLiteral("%"), IconId::None, kKeyDigitType, QFont::Normal, KeyTone::Utility, [this]() {
+                      m_engine.inputOperator("%");
+                      syncStdDisplay();
+                    }).grow(1.0),
+                    makeCalcKey(QStringLiteral("÷"), IconId::None, kKeyOpType, QFont::Normal, KeyTone::Accent, [this]() {
+                      if (m_yxPending) commitPendingYx(false);
+                      closePendingYrootIfNeeded();
+                      m_engine.inputOperator("/");
+                      syncStdDisplay();
+                    }).grow(1.0)),
+                digitRow('7', '8', '9', QStringLiteral("×"), "*"),
+                digitRow('4', '5', '6', QStringLiteral("−"), "-"),
+                digitRow('1', '2', '3', QStringLiteral("+"), "+"),
+                padRow().children(
+                    makeCalcKey(QStringLiteral("⁺/₋"), IconId::None, T::Type::Headline, QFont::Normal, KeyTone::Digit, [this]() {
+                      m_engine.toggleSign();
+                      syncStdDisplay();
+                    }).grow(1.0),
+                    makeCalcKey(QStringLiteral("0"), IconId::None, kKeyDigitType, QFont::Normal, KeyTone::Digit, [this]() {
+                      m_engine.inputDigit('0');
+                      syncStdDisplay();
+                    }).grow(1.0),
+                    makeCalcKey(QStringLiteral("."), IconId::None, kKeyOpType, QFont::Normal, KeyTone::Digit, [this]() {
+                      m_engine.inputDecimal();
+                      syncStdDisplay();
+                    }).grow(1.0),
+                    makeCalcKey(QStringLiteral("="), IconId::None, kKeyOpType, QFont::Normal, KeyTone::Accent, [this]() {
+                      if (m_yxPending) {
+                        commitPendingYx(true);
+                      } else {
+                        closePendingYrootIfNeeded();
+                        m_engine.commitEquals();
+                      }
+                      syncStdDisplay();
+                    }).grow(1.0)));
 
-    constexpr int kKeyDigitType = (Tokens::Type::Headline + Tokens::Type::Display) / 2;
-    constexpr int kKeyOpType    = (Tokens::Type::Display + Tokens::Type::DisplayLg) / 2;
-
-    // Row 1: [⌫] [AC] [%] [÷]
-    auto* br1 = makePadRow(basicPad);
-    br1->addChild(makeCalcKey({}, IconId::Delete, kKeyDigitType, QFont::Normal, KeyTone::Utility, [this]() {
-      if (!m_engine.expression().empty() && m_engine.expression().back() == '(' && m_yrootOpenCount > 0) {
-        --m_yrootOpenCount;
-      }
-      m_engine.backspace();
-      syncStdDisplay();
-    }), 1.0);
-    m_acBtn = makeCalcKey(QStringLiteral("AC"), IconId::None, Tokens::Type::Headline, QFont::Medium, KeyTone::Utility, [this]() {
-      if (m_yxPending) {
-        clearPendingYx();
-      }
-      m_yrootOpenCount = 0;
-      if (!m_engine.expression().empty() && !m_engine.justEvaluated()) m_engine.clearEntry();
-      else m_engine.clearAll(); // NEVER wipes history!
-      syncStdDisplay();
-    });
-    br1->addChild(m_acBtn, 1.0);
-    br1->addChild(makeCalcKey(QStringLiteral("%"), IconId::None, kKeyDigitType, QFont::Normal, KeyTone::Utility, [this]() {
-      m_engine.inputOperator("%");
-      syncStdDisplay();
-    }), 1.0);
-    br1->addChild(makeCalcKey(QStringLiteral("÷"), IconId::None, kKeyOpType, QFont::Normal, KeyTone::Accent, [this]() {
-      if (m_yxPending) commitPendingYx(false);
-      closePendingYrootIfNeeded();
-      m_engine.inputOperator("/");
-      syncStdDisplay();
-    }), 1.0);
-
-    auto addDigitRow = [&](char a, char b, char c, const QString& opLbl, const char* op) {
-      auto* r = makePadRow(basicPad);
-      for (char d : {a, b, c}) {
-        r->addChild(makeCalcKey(QString(QChar(d)), IconId::None, kKeyDigitType, QFont::Normal, KeyTone::Digit, [this, d]() {
-          m_engine.inputDigit(d);
-          syncStdDisplay();
-        }), 1.0);
-      }
-      r->addChild(makeCalcKey(opLbl, IconId::None, kKeyOpType, QFont::Normal, KeyTone::Accent, [this, op]() {
-        if (m_yxPending) commitPendingYx(false);
-        closePendingYrootIfNeeded();
-        m_engine.inputOperator(op);
-        syncStdDisplay();
-      }), 1.0);
-    };
-    addDigitRow('7', '8', '9', QStringLiteral("×"), "*");
-    addDigitRow('4', '5', '6', QStringLiteral("−"), "-");
-    addDigitRow('1', '2', '3', QStringLiteral("+"), "+");
-
-    // Row 5: [⁺/₋] [0] [.] [=]
-    auto* br5 = makePadRow(basicPad);
-    br5->addChild(makeCalcKey(QStringLiteral("⁺/₋"), IconId::None, Tokens::Type::Headline, QFont::Normal, KeyTone::Digit, [this]() {
-      m_engine.toggleSign();
-      syncStdDisplay();
-    }), 1.0);
-    br5->addChild(makeCalcKey(QStringLiteral("0"), IconId::None, kKeyDigitType, QFont::Normal, KeyTone::Digit, [this]() {
-      m_engine.inputDigit('0');
-      syncStdDisplay();
-    }), 1.0);
-    br5->addChild(makeCalcKey(QStringLiteral("."), IconId::None, kKeyOpType, QFont::Normal, KeyTone::Digit, [this]() {
-      m_engine.inputDecimal();
-      syncStdDisplay();
-    }), 1.0);
-    br5->addChild(makeCalcKey(QStringLiteral("="), IconId::None, kKeyOpType, QFont::Normal, KeyTone::Accent, [this]() {
-      if (m_yxPending) {
-        commitPendingYx(true);
-      } else {
-        closePendingYrootIfNeeded();
-        m_engine.commitEquals();
-      }
-      syncStdDisplay();
-    }), 1.0);
-
-    // VIEW B: PROGRAMMER (Full-Precedence 8/16/32/64-bit + Interactive Binary Grid)
-    m_progView = new FlexItem(FlexDirection::Column);
-    m_progView->setPadding(Tokens::Space::None);
-    m_progView->setSpacing(Tokens::Space::Sm);
-    mainCol->addChild(m_progView, 1.0);
-
-    auto* progDispCol = new FlexItem(FlexDirection::Column);
-    progDispCol->setPadding(Tokens::Space::None);
-    progDispCol->setSpacing(Tokens::Space::Xxs);
-    progDispCol->setMinHeight(kProgDisplayMinHeight);
-    progDispCol->setJustify(FlexJustify::End);
-
-    m_progExprLbl = new Label();
-    m_progExprLbl->setFontSize(Tokens::Type::BodySm);
-    m_progExprLbl->setColorRole(ColorRole::TextMuted);
-    m_progExprLbl->setTextAlign(TextAlign::End);
-    m_progExprLbl->setElide(TextElide::Left);
-    progDispCol->addChild(m_progExprLbl, 0.0);
-
-    auto* progDispRow = new FlexItem(FlexDirection::Row);
-    progDispRow->setAlign(FlexAlign::End);
-    progDispRow->setPadding(Tokens::Space::Xxs, Tokens::Space::Xs);
-    progDispRow->setSpacing(Tokens::Space::Xs);
-
-    m_progCharLbl = new Label();
-    m_progCharLbl->setFontSize(Tokens::Type::Metric);
-    m_progCharLbl->setColorRole(ColorRole::Text);
-    progDispRow->addChild(m_progCharLbl, 0.0);
-
-    progDispRow->addChild(new Spacer(), 1.0);
-
-    m_progNumLbl = new Label();
-    m_progNumLbl->setText(QStringLiteral("0"));
-    m_progNumLbl->setFontSize(Tokens::Type::Display);
-    m_progNumLbl->setFontWeight(QFont::Normal);
-    m_progNumLbl->setColorRole(ColorRole::Text);
-    m_progNumLbl->setTextAlign(TextAlign::End);
-    m_progNumLbl->setElide(TextElide::Left);
-    progDispRow->addChild(m_progNumLbl, 0.0);
-
-    m_progSubLbl = new Label();
-    m_progSubLbl->setText(QStringLiteral("16"));
-    m_progSubLbl->setFontSize(Tokens::Type::BodySm);
-    m_progSubLbl->setFontWeight(QFont::Medium);
-    m_progSubLbl->setColorRole(ColorRole::TextMuted);
-    progDispRow->addChild(m_progSubLbl, 0.0);
-    progDispCol->addChild(progDispRow, 0.0);
-    m_progView->addChild(progDispCol, 1.0);
-
-    m_progView->addChild(new Divider(false), 0.0);
-
-    // Control Strip 1: [ASCII | Unicode]   [Hide Binary]   [2 | 8 | 10 | 16]
-    auto* progBar = new FlexItem(FlexDirection::Row);
-    progBar->setAlign(FlexAlign::Center);
-    progBar->setJustify(FlexJustify::SpaceBetween);
-    progBar->setFixedHeight(Tokens::ControlSize::Sm);
-    m_progView->addChild(progBar, 0.0);
-
-    m_encSeg = new Segmented();
-    m_encSeg->setOptions({QStringLiteral("ASCII"), QStringLiteral("Unicode")});
-    m_encSeg->setControlHeight(Tokens::ControlSize::Sm);
-    m_encSeg->setOnChanged([this](int idx) {
-      m_engine.setProgUnicode(idx == 1);
-      syncProgDisplay();
-    });
-    progBar->addChild(m_encSeg, 0.0);
-
-    m_binToggleBtn = new Button();
-    m_binToggleBtn->setText(QStringLiteral("Hide Binary"));
-    m_binToggleBtn->setFontSize(Tokens::Type::Caption);
-    m_binToggleBtn->setFontWeight(QFont::Medium);
-    m_binToggleBtn->setRadius(Tokens::Radius::Pill);
-    m_binToggleBtn->setCornerCurve(CornerCurve::Circular);
-    m_binToggleBtn->setControlHeight(Tokens::ControlSize::Sm);
-    m_binToggleBtn->setVariant(ButtonVariant::Subtle);
-    m_binToggleBtn->setGlass(GlassStyle::Subtle);
-    m_binToggleBtn->setOnClick([this]() {
-      m_progShowBinary = !m_progShowBinary;
-      syncModeLayout();
-    });
-    progBar->addChild(m_binToggleBtn, 0.0);
-
-    m_baseSeg = new Segmented();
-    m_baseSeg->setOptions({QStringLiteral("2"), QStringLiteral("8"), QStringLiteral("10"), QStringLiteral("16")});
-    m_baseSeg->setControlHeight(Tokens::ControlSize::Sm);
-    m_baseSeg->setOnChanged([this](int idx) {
-      static constexpr std::array<int, 4> kBases = {2, 8, 10, 16};
-      if (idx >= 0 && idx < 4) {
-        m_engine.setProgBase(kBases[static_cast<std::size_t>(idx)]);
-        syncProgDisplay();
-      }
-    });
-    progBar->addChild(m_baseSeg, 0.0);
-
-    // Control Strip 2: [64-bit | 32-bit | 16-bit | 8-bit]   [Unsigned | Signed]
-    auto* progWordBar = new FlexItem(FlexDirection::Row);
-    progWordBar->setAlign(FlexAlign::Center);
-    progWordBar->setJustify(FlexJustify::SpaceBetween);
-    progWordBar->setFixedHeight(Tokens::ControlSize::Sm);
-    m_progView->addChild(progWordBar, 0.0);
-
-    m_widthSeg = new Segmented();
-    m_widthSeg->setOptions({QStringLiteral("64-bit"), QStringLiteral("32-bit"),
-                            QStringLiteral("16-bit"), QStringLiteral("8-bit")});
-    m_widthSeg->setControlHeight(Tokens::ControlSize::Sm);
-    m_widthSeg->setOnChanged([this](int idx) {
-      static constexpr std::array<lerpos::calc::WordWidth, 4> kWidths = {
-          lerpos::calc::WordWidth::Bits64,
-          lerpos::calc::WordWidth::Bits32,
-          lerpos::calc::WordWidth::Bits16,
-          lerpos::calc::WordWidth::Bits8,
-      };
-      if (idx >= 0 && idx < 4) {
-        m_engine.setProgWordWidth(kWidths[static_cast<std::size_t>(idx)]);
-        syncProgDisplay();
-      }
-    });
-    progWordBar->addChild(m_widthSeg, 0.0);
-
-    m_signSeg = new Segmented();
-    m_signSeg->setOptions({QStringLiteral("Unsigned"), QStringLiteral("Signed")});
-    m_signSeg->setControlHeight(Tokens::ControlSize::Sm);
-    m_signSeg->setOnChanged([this](int idx) {
-      m_engine.setProgSigned(idx == 1);
-      syncProgDisplay();
-    });
-    progWordBar->addChild(m_signSeg, 0.0);
+    // VIEW A: BASIC + SCIENTIFIC
+    auto stdView =
+        ui::VStack()
+            .ref(m_stdView)
+            .padding(T::Space::None)
+            .spacing(T::Space::Sm)
+            .grow(1.0)
+            .children(
+                ui::VStack()
+                    .ref(m_dispCol)
+                    .padding(T::Space::Xxs, T::Space::Xs)
+                    .spacing(T::Space::Xxs)
+                    .minHeight(kStdDisplayMinHeight)
+                    .justify(FlexJustify::End)
+                    .grow(1.0)
+                    .children(
+                        ui::HStack()
+                            .align(FlexAlign::End)
+                            .spacing(T::Space::Xs)
+                            .children(
+                                ui::Text(QStringLiteral("Deg"))
+                                    .ref(m_angleLbl)
+                                    .font(T::Type::Label, QFont::Medium)
+                                    .color(ColorRole::TextMuted),
+                                ui::Text()
+                                    .ref(m_exprLbl)
+                                    .fontSize(T::Type::TitleLg)
+                                    .color(ColorRole::TextMuted)
+                                    .align(TextAlign::End)
+                                    .wrap(true)
+                                    .maxLines(6)
+                                    .elide(TextElide::None)
+                                    .grow(1.0)),
+                        ui::Text(QStringLiteral("0"))
+                            .ref(m_resultLbl)
+                            .font(T::Type::DisplayLg, QFont::Normal)
+                            .color(ColorRole::Text)
+                            .align(TextAlign::End)
+                            .elide(TextElide::Left)),
+                ui::HStack()
+                    .ref(m_padsRow)
+                    .spacing(T::Space::Sm)
+                    .padding(T::Space::None)
+                    .fixedHeight(kStdPadMaxHeight)
+                    .also([](FlexItem* r) { r->setGlassGroup(true); })
+                    .children(sciPad, basicPad));
 
     // Interactive 64-Bit Binary Grid (2 rows × 8 nibbles × 4 clickable bits)
-    m_binGridWrap = new FlexItem(FlexDirection::Column);
-    m_binGridWrap->setSpacing(Tokens::Space::Xs);
-    m_progView->addChild(m_binGridWrap, 0.0);
-
+    auto binGridWrap = ui::VStack().ref(m_binGridWrap).spacing(T::Space::Xs);
     struct RowMeta { int highBit; const char* l; const char* m; const char* r; };
     for (const RowMeta rm : {RowMeta{63, "63", "47", "32"}, RowMeta{31, "31", "15", "0"}}) {
-      auto* rowCol = new FlexItem(FlexDirection::Column);
-      rowCol->setSpacing(Tokens::Space::Xxs);
-
-      auto* nibRow = new FlexItem(FlexDirection::Row);
-      nibRow->setJustify(FlexJustify::SpaceBetween);
+      auto nibRow = ui::HStack().justify(FlexJustify::SpaceBetween);
       for (int n = 0; n < 8; ++n) {
-        auto* nib = new FlexItem(FlexDirection::Row);
-        nib->setSpacing(Tokens::Space::None);
+        auto nib = ui::HStack().spacing(T::Space::None);
         for (int b = 0; b < 4; ++b) {
           const int bitPos = rm.highBit - (n * 4 + b);
-          auto* bitBtn = new Button();
-          bitBtn->setText(QStringLiteral("0"));
-          bitBtn->setFontSize(Tokens::Type::Label);
-          bitBtn->setVariant(ButtonVariant::Ghost);
-          bitBtn->setRadius(Tokens::Radius::Xs);
-          bitBtn->setControlHeight(kBitCellHeight);
-          bitBtn->setFixedWidth(kBitCellWidth);
-          bitBtn->setOnClick([this, bitPos]() {
-            m_engine.progToggleBit(bitPos);
-            syncProgDisplay();
-          });
-          m_bitBtns[static_cast<std::size_t>(bitPos)] = bitBtn;
-          nib->addChild(bitBtn, 0.0);
+          nib.child(
+              ui::Btn(QStringLiteral("0"))
+                  .ref(m_bitBtns[static_cast<std::size_t>(bitPos)])
+                  .font(T::Type::Label, QFont::Normal)
+                  .variant(ButtonVariant::Ghost)
+                  .radius(T::Radius::Xs)
+                  .controlHeight(kBitCellHeight)
+                  .fixedWidth(kBitCellWidth)
+                  .onClick([this, bitPos]() {
+                    m_engine.progToggleBit(bitPos);
+                    syncProgDisplay();
+                  }));
         }
-        nibRow->addChild(nib, 0.0);
+        nibRow.child(nib);
       }
-      rowCol->addChild(nibRow, 0.0);
-
-      auto* idxRow = new FlexItem(FlexDirection::Row);
-      idxRow->setJustify(FlexJustify::SpaceBetween);
-      idxRow->setPadding(Tokens::Space::None, Tokens::Space::Xxs);
+      auto idxRow = ui::HStack()
+          .justify(FlexJustify::SpaceBetween)
+          .padding(T::Space::None, T::Space::Xxs);
       for (const char* txt : {rm.l, rm.m, rm.r}) {
-        auto* lbl = new Label();
-        lbl->setText(QString::fromLatin1(txt));
-        lbl->setFontSize(Tokens::Type::Micro);
-        lbl->setFontWeight(QFont::Medium);
-        lbl->setColorRole(ColorRole::TextMuted);
-        idxRow->addChild(lbl, 0.0);
+        idxRow.child(
+            ui::Text(QString::fromLatin1(txt))
+                .font(T::Type::Micro, QFont::Medium)
+                .color(ColorRole::TextMuted));
       }
-      rowCol->addChild(idxRow, 0.0);
-      m_binGridWrap->addChild(rowCol, 0.0);
+      binGridWrap.child(
+          ui::VStack()
+              .spacing(T::Space::Xxs)
+              .children(nibRow, idxRow));
     }
 
     // 7×6 Programmer Pill Keypad
-    m_progPad = new FlexItem(FlexDirection::Column);
-    m_progPad->setSpacing(Tokens::Space::Sm);
-    m_progPad->setFixedHeight(kProgPadMaxHeight);
-    m_progPad->setGlassGroup(true);
-    m_progView->addChild(m_progPad, 0.0);
+    auto progPad =
+        ui::VStack()
+            .ref(m_progPad)
+            .spacing(T::Space::Sm)
+            .fixedHeight(kProgPadMaxHeight)
+            .also([](FlexItem* p) { p->setGlassGroup(true); })
+            .children(
+                padRow().children(
+                    makeCalcKey({}, IconId::Delete, T::Type::Title, QFont::Normal, KeyTone::Fn, [this]() { m_engine.progBackspace(); syncProgDisplay(); }).grow(1.0),
+                    makeCalcKey(QStringLiteral("("), IconId::None, T::Type::TitleSm, QFont::Normal, KeyTone::Fn, [this]() { m_engine.progOpenParen(); syncProgDisplay(); }).grow(1.0),
+                    makeCalcKey(QStringLiteral(")"), IconId::None, T::Type::TitleSm, QFont::Normal, KeyTone::Fn, [this]() { m_engine.progCloseParen(); syncProgDisplay(); }).grow(1.0),
+                    progDigit(QStringLiteral("D"), 16),
+                    progDigit(QStringLiteral("E"), 16),
+                    progDigit(QStringLiteral("F"), 16),
+                    makeCalcKey(QStringLiteral("C"), IconId::None, T::Type::Title, QFont::Medium, KeyTone::Utility, [this]() { m_engine.progClear(); syncProgDisplay(); }).grow(1.0)),
+                padRow().children(
+                    progOp(QStringLiteral("AND"), QStringLiteral("AND"), KeyTone::Fn, T::Type::Label),
+                    progOp(QStringLiteral("OR"), QStringLiteral("OR"), KeyTone::Fn, T::Type::Label),
+                    progOp(QStringLiteral("XOR"), QStringLiteral("XOR"), KeyTone::Fn, T::Type::Label),
+                    progDigit(QStringLiteral("A"), 16),
+                    progDigit(QStringLiteral("B"), 16),
+                    progDigit(QStringLiteral("C"), 16),
+                    progOp(QStringLiteral("÷"), QStringLiteral("/"), KeyTone::Accent, T::Type::Metric)),
+                padRow().children(
+                    progOp(QStringLiteral("NOR"), QStringLiteral("NOR"), KeyTone::Fn, T::Type::Label),
+                    progUnary(QStringLiteral("<<"), QStringLiteral("<<1"), T::Type::BodySm),
+                    progUnary(QStringLiteral(">>"), QStringLiteral(">>1"), T::Type::BodySm),
+                    progDigit(QStringLiteral("7"), 8),
+                    progDigit(QStringLiteral("8"), 10),
+                    progDigit(QStringLiteral("9"), 10),
+                    progOp(QStringLiteral("×"), QStringLiteral("*"), KeyTone::Accent, T::Type::Metric)),
+                padRow().children(
+                    progUnary(QStringLiteral("NOT"), QStringLiteral("NOT"), T::Type::Label),
+                    progOp(QStringLiteral("X<<Y"), QStringLiteral("<<"), KeyTone::Fn, T::Type::Caption),
+                    progOp(QStringLiteral("X>>Y"), QStringLiteral(">>"), KeyTone::Fn, T::Type::Caption),
+                    progDigit(QStringLiteral("4"), 8),
+                    progDigit(QStringLiteral("5"), 8),
+                    progDigit(QStringLiteral("6"), 8),
+                    progOp(QStringLiteral("−"), QStringLiteral("-"), KeyTone::Accent, T::Type::Metric)),
+                padRow().children(
+                    progUnary(QStringLiteral("NEG"), QStringLiteral("NEG"), T::Type::Label),
+                    progUnary(QStringLiteral("RoL"), QStringLiteral("RoL"), T::Type::Label),
+                    progUnary(QStringLiteral("RoR"), QStringLiteral("RoR"), T::Type::Label),
+                    progDigit(QStringLiteral("1"), 2),
+                    progDigit(QStringLiteral("2"), 8),
+                    progDigit(QStringLiteral("3"), 8),
+                    progOp(QStringLiteral("+"), QStringLiteral("+"), KeyTone::Accent, T::Type::Metric)),
+                padRow().children(
+                    progOp(QStringLiteral("mod"), QStringLiteral("mod"), KeyTone::Fn, T::Type::Label),
+                    progUnary(QStringLiteral("flip₈"), QStringLiteral("flip8"), T::Type::Label),
+                    progUnary(QStringLiteral("flip₁₆"), QStringLiteral("flip16"), T::Type::Label),
+                    progDigit(QStringLiteral("FF"), 16, T::Type::TitleSm),
+                    progDigit(QStringLiteral("0"), 2),
+                    progDigit(QStringLiteral("00"), 2, T::Type::TitleSm),
+                    makeCalcKey(QStringLiteral("="), IconId::None, T::Type::Metric, QFont::Normal, KeyTone::Accent, [this]() {
+                      m_engine.progCommitEquals();
+                      syncProgDisplay();
+                    }).grow(1.0)));
 
-    auto addProgDigit = [this](FlexItem* r, const QString& tok, int minBase, int fs = Tokens::Type::TitleLg) {
-      auto* b = makeCalcKey(tok, IconId::None, fs, QFont::Normal, KeyTone::Digit, [this, tok]() {
-        m_engine.progInputDigit(tok);
-        syncProgDisplay();
-      });
-      m_progDigitKeys.push_back({b, minBase});
-      r->addChild(b, 1.0);
-      return b;
-    };
+    // VIEW B: PROGRAMMER (Full-Precedence 8/16/32/64-bit + Interactive Binary Grid)
+    auto progView =
+        ui::VStack()
+            .ref(m_progView)
+            .padding(T::Space::None)
+            .spacing(T::Space::Sm)
+            .grow(1.0)
+            .children(
+                ui::VStack()
+                    .padding(T::Space::None)
+                    .spacing(T::Space::Xxs)
+                    .minHeight(kProgDisplayMinHeight)
+                    .justify(FlexJustify::End)
+                    .grow(1.0)
+                    .children(
+                        ui::Text()
+                            .ref(m_progExprLbl)
+                            .fontSize(T::Type::BodySm)
+                            .color(ColorRole::TextMuted)
+                            .align(TextAlign::End)
+                            .elide(TextElide::Left),
+                        ui::HStack()
+                            .align(FlexAlign::End)
+                            .padding(T::Space::Xxs, T::Space::Xs)
+                            .spacing(T::Space::Xs)
+                            .children(
+                                ui::Text()
+                                    .ref(m_progCharLbl)
+                                    .fontSize(T::Type::Metric)
+                                    .color(ColorRole::Text),
+                                ui::Spacer(1.0),
+                                ui::Text(QStringLiteral("0"))
+                                    .ref(m_progNumLbl)
+                                    .font(T::Type::Display, QFont::Normal)
+                                    .color(ColorRole::Text)
+                                    .align(TextAlign::End)
+                                    .elide(TextElide::Left),
+                                ui::Text(QStringLiteral("16"))
+                                    .ref(m_progSubLbl)
+                                    .font(T::Type::BodySm, QFont::Medium)
+                                    .color(ColorRole::TextMuted))),
+                ui::Divider(false),
+                ui::HStack()
+                    .align(FlexAlign::Center)
+                    .justify(FlexJustify::SpaceBetween)
+                    .fixedHeight(T::ControlSize::Sm)
+                    .children(
+                        ui::Child(m_encSeg),
+                        ui::Btn(QStringLiteral("Hide Binary"))
+                            .ref(m_binToggleBtn)
+                            .font(T::Type::Caption, QFont::Medium)
+                            .radius(T::Radius::Pill)
+                            .controlHeight(T::ControlSize::Sm)
+                            .variant(ButtonVariant::Subtle)
+                            .also([](Button* b) {
+                              b->setCornerCurve(CornerCurve::Circular);
+                              b->setGlass(GlassStyle::Subtle);
+                            })
+                            .onClick([this]() {
+                              m_progShowBinary = !m_progShowBinary;
+                              syncModeLayout();
+                            }),
+                        ui::Child(m_baseSeg)),
+                ui::HStack()
+                    .align(FlexAlign::Center)
+                    .justify(FlexJustify::SpaceBetween)
+                    .fixedHeight(T::ControlSize::Sm)
+                    .children(
+                        ui::Child(m_widthSeg),
+                        ui::Child(m_signSeg)),
+                binGridWrap,
+                progPad);
 
-    auto addProgOp = [this](FlexItem* r, const QString& lbl, const QString& op, KeyTone tone, int fs) {
-      auto* b = makeCalcKey(lbl, IconId::None, fs, QFont::Normal, tone, [this, op]() {
-        m_engine.progPushOp(op);
-        syncProgDisplay();
-      });
-      m_progOpKeys.push_back({b, op});
-      r->addChild(b, 1.0);
-      return b;
-    };
+    // Right Pane: Native HeaderBar + Main Calculator Body
+    auto mainPane =
+        ui::VStack()
+            .bg(ColorRole::WindowBg, T::Radius::None)
+            .spacing(T::Space::None)
+            .children(
+                headerBar,
+                ui::VStack()
+                    .padding(T::Space::Sm, T::Space::Md)
+                    .spacing(T::Space::Sm)
+                    .grow(1.0)
+                    .children(stdView, progView));
 
-    auto addProgUnary = [this](FlexItem* r, const QString& lbl, const QString& op, int fs = Tokens::Type::Label) {
-      auto* b = makeCalcKey(lbl, IconId::None, fs, QFont::Normal, KeyTone::Fn, [this, op]() {
-        m_engine.progUnary(op);
-        syncProgDisplay();
-      });
-      r->addChild(b, 1.0);
-      return b;
-    };
-
-    // Row 1: [⌫] [(] [)] [D] [E] [F] [C]
-    auto* pr1 = makePadRow(m_progPad);
-    pr1->addChild(makeCalcKey({}, IconId::Delete, Tokens::Type::Title, QFont::Normal, KeyTone::Fn, [this]() { m_engine.progBackspace(); syncProgDisplay(); }), 1.0);
-    pr1->addChild(makeCalcKey(QStringLiteral("("), IconId::None, Tokens::Type::TitleSm, QFont::Normal, KeyTone::Fn, [this]() { m_engine.progOpenParen(); syncProgDisplay(); }), 1.0);
-    pr1->addChild(makeCalcKey(QStringLiteral(")"), IconId::None, Tokens::Type::TitleSm, QFont::Normal, KeyTone::Fn, [this]() { m_engine.progCloseParen(); syncProgDisplay(); }), 1.0);
-    addProgDigit(pr1, QStringLiteral("D"), 16);
-    addProgDigit(pr1, QStringLiteral("E"), 16);
-    addProgDigit(pr1, QStringLiteral("F"), 16);
-    pr1->addChild(makeCalcKey(QStringLiteral("C"), IconId::None, Tokens::Type::Title, QFont::Medium, KeyTone::Utility, [this]() { m_engine.progClear(); syncProgDisplay(); }), 1.0);
-
-    // Row 2: [AND] [OR] [XOR] [A] [B] [C] [÷]
-    auto* pr2 = makePadRow(m_progPad);
-    addProgOp(pr2, QStringLiteral("AND"), QStringLiteral("AND"), KeyTone::Fn, Tokens::Type::Label);
-    addProgOp(pr2, QStringLiteral("OR"), QStringLiteral("OR"), KeyTone::Fn, Tokens::Type::Label);
-    addProgOp(pr2, QStringLiteral("XOR"), QStringLiteral("XOR"), KeyTone::Fn, Tokens::Type::Label);
-    addProgDigit(pr2, QStringLiteral("A"), 16);
-    addProgDigit(pr2, QStringLiteral("B"), 16);
-    addProgDigit(pr2, QStringLiteral("C"), 16);
-    addProgOp(pr2, QStringLiteral("÷"), QStringLiteral("/"), KeyTone::Accent, Tokens::Type::Metric);
-
-    // Row 3: [NOR] [<<] [>>] [7] [8] [9] [×]
-    auto* pr3 = makePadRow(m_progPad);
-    addProgOp(pr3, QStringLiteral("NOR"), QStringLiteral("NOR"), KeyTone::Fn, Tokens::Type::Label);
-    addProgUnary(pr3, QStringLiteral("<<"), QStringLiteral("<<1"), Tokens::Type::BodySm);
-    addProgUnary(pr3, QStringLiteral(">>"), QStringLiteral(">>1"), Tokens::Type::BodySm);
-    addProgDigit(pr3, QStringLiteral("7"), 8);
-    addProgDigit(pr3, QStringLiteral("8"), 10);
-    addProgDigit(pr3, QStringLiteral("9"), 10);
-    addProgOp(pr3, QStringLiteral("×"), QStringLiteral("*"), KeyTone::Accent, Tokens::Type::Metric);
-
-    // Row 4: [NOT] [X<<Y] [X>>Y] [4] [5] [6] [−]
-    auto* pr4 = makePadRow(m_progPad);
-    addProgUnary(pr4, QStringLiteral("NOT"), QStringLiteral("NOT"), Tokens::Type::Label);
-    addProgOp(pr4, QStringLiteral("X<<Y"), QStringLiteral("<<"), KeyTone::Fn, Tokens::Type::Caption);
-    addProgOp(pr4, QStringLiteral("X>>Y"), QStringLiteral(">>"), KeyTone::Fn, Tokens::Type::Caption);
-    addProgDigit(pr4, QStringLiteral("4"), 8);
-    addProgDigit(pr4, QStringLiteral("5"), 8);
-    addProgDigit(pr4, QStringLiteral("6"), 8);
-    addProgOp(pr4, QStringLiteral("−"), QStringLiteral("-"), KeyTone::Accent, Tokens::Type::Metric);
-
-    // Row 5: [NEG] [RoL] [RoR] [1] [2] [3] [+]
-    auto* pr5 = makePadRow(m_progPad);
-    addProgUnary(pr5, QStringLiteral("NEG"), QStringLiteral("NEG"), Tokens::Type::Label);
-    addProgUnary(pr5, QStringLiteral("RoL"), QStringLiteral("RoL"), Tokens::Type::Label);
-    addProgUnary(pr5, QStringLiteral("RoR"), QStringLiteral("RoR"), Tokens::Type::Label);
-    addProgDigit(pr5, QStringLiteral("1"), 2);
-    addProgDigit(pr5, QStringLiteral("2"), 8);
-    addProgDigit(pr5, QStringLiteral("3"), 8);
-    addProgOp(pr5, QStringLiteral("+"), QStringLiteral("+"), KeyTone::Accent, Tokens::Type::Metric);
-
-    // Row 6: [mod] [flip₈] [flip₁₆] [FF] [0] [00] [=]
-    auto* pr6 = makePadRow(m_progPad);
-    addProgOp(pr6, QStringLiteral("mod"), QStringLiteral("mod"), KeyTone::Fn, Tokens::Type::Label);
-    addProgUnary(pr6, QStringLiteral("flip₈"), QStringLiteral("flip8"), Tokens::Type::Label);
-    addProgUnary(pr6, QStringLiteral("flip₁₆"), QStringLiteral("flip16"), Tokens::Type::Label);
-    addProgDigit(pr6, QStringLiteral("FF"), 16, Tokens::Type::TitleSm);
-    addProgDigit(pr6, QStringLiteral("0"), 2);
-    addProgDigit(pr6, QStringLiteral("00"), 2, Tokens::Type::TitleSm);
-    pr6->addChild(makeCalcKey(QStringLiteral("="), IconId::None, Tokens::Type::Metric, QFont::Normal, KeyTone::Accent, [this]() {
-      m_engine.progCommitEquals();
-      syncProgDisplay();
-    }), 1.0);
+    // Root Full-Height OverlaySplitView: [History Sidebar] | [HeaderBar + Calculator]
+    auto split =
+        ui::OverlaySplitView()
+            .ref(m_split)
+            .collapseBreakpoint(320.0)
+            .frostedSidebar(true)
+            .onCollapsedChanged([this](bool) {
+              const bool want = (m_historyOpen && m_mode != CalcMode::Programmer);
+              if (m_split && m_split->isSidebarShown() != want) {
+                m_split->setShowSidebar(want);
+              }
+              scheduleResponsiveSync();
+            })
+            .sidebar(histSidebar, static_cast<qreal>(kHistoryWidth))
+            .content(mainPane);
+    m_win->contentRoot()->addChild(split.get(), 1.0);
   }
 
   void syncSciLabels() {
@@ -1354,7 +1314,8 @@ private:
       QPointer<CalcApp> self(this);
       QPointer<FlexItem> wrap(m_binGridWrap);
       Motion::revealHeight(m_binGridWrap, m_progShowBinary, m_progShowBinary ? binH : 0.0, 185, [self, wrap]() {
-        if (self && wrap) wrap->setFixedHeight(0.0);
+        auto* rawWrap = wrap.data();
+        if (self.data() && rawWrap) rawWrap->setFixedHeight(0.0);
       });
     } else {
       Motion::stop(m_binGridWrap, "motion_reveal_h");
@@ -1453,10 +1414,10 @@ private:
     }
     if (m_widthSeg) {
       switch (m_engine.progWordWidth()) {
-        case lerpos::calc::WordWidth::Bits64: m_widthSeg->setSelectedIndex(0); break;
-        case lerpos::calc::WordWidth::Bits32: m_widthSeg->setSelectedIndex(1); break;
-        case lerpos::calc::WordWidth::Bits16: m_widthSeg->setSelectedIndex(2); break;
-        case lerpos::calc::WordWidth::Bits8:  m_widthSeg->setSelectedIndex(3); break;
+        case lerp::calc::WordWidth::Bits64: m_widthSeg->setSelectedIndex(0); break;
+        case lerp::calc::WordWidth::Bits32: m_widthSeg->setSelectedIndex(1); break;
+        case lerp::calc::WordWidth::Bits16: m_widthSeg->setSelectedIndex(2); break;
+        case lerp::calc::WordWidth::Bits8:  m_widthSeg->setSelectedIndex(3); break;
       }
     }
     if (m_signSeg) m_signSeg->setSelectedIndex(m_engine.progSigned() ? 1 : 0);
