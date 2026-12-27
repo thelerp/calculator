@@ -190,11 +190,19 @@ namespace calc_qalculate {
       po.indicate_infinite_series = false;
       po.show_ending_zeroes = false;
       po.abbreviate_names = true;
+#if defined(QALCULATE_MAJOR_VERSION) && QALCULATE_MAJOR_VERSION >= 5
       po.use_unicode_signs = UNICODE_SIGNS_OFF;
+#else
+      po.use_unicode_signs = false;
+#endif
       po.multiplication_sign = MULTIPLICATION_SIGN_ASTERISK;
       po.division_sign = DIVISION_SIGN_SLASH;
       po.spacious = true;
+#if defined(QALCULATE_MAJOR_VERSION) && QALCULATE_MAJOR_VERSION >= 5
       po.exp_display = EXP_LOWERCASE_E;
+#else
+      po.lower_case_e = true;
+#endif
       po.digit_grouping = DIGIT_GROUPING_NONE;
       po.decimalpoint_sign = ".";
       po.comma_sign = ",";
@@ -272,6 +280,7 @@ namespace calc_qalculate {
     PrintOptions po = makePrintOptions();
 
     std::string mainExpr(expr);
+#if defined(QALCULATE_MAJOR_VERSION) && QALCULATE_MAJOR_VERSION >= 5
     std::string toStr;
     if (calc->separateToExpression(mainExpr, toStr, eo)) {
       std::string unitTo = calc->parseToExpression(toStr, eo, po);
@@ -280,6 +289,7 @@ namespace calc_qalculate {
         mainExpr += unitTo;
       }
     }
+#endif
 
     MathStructure mExact;
     const bool finished = calc->calculate(&mExact, mainExpr, safeTimeout, eo);
